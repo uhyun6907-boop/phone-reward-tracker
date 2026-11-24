@@ -3,7 +3,7 @@
   'use strict';
 
   const KEY = 'phone-reward-tracker-v1';
-  const VERSION = 4;
+  const VERSION = 5;
   const HINT_KEY = 'phone-reward-tracker-hint-dismissed';
   const app = document.getElementById('app');
   const titleEl = document.getElementById('title');
@@ -30,6 +30,10 @@
   const dateKo = (d) => { const [y, m, day] = String(d).split('-'); return `${esc(y)}년 ${Number(m)}월 ${Number(day)}일`; };
   const openLabel = (line) => (line.openDate ? dateKo(line.openDate) : ymKo(line.openMonth));
   const nowYM = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
+  const dayNum = (d) => { const [y, m, day] = String(d).split('-').map(Number); return Math.round(Date.UTC(y, m - 1, day) / 86400000); };
+  const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  const dot = (d) => { const [y, m, day] = String(d).split('-'); return `${esc(y)}.${esc(m)}.${esc(day)}`; };
+  const monthEnd = (ym) => { const [y, m] = ym.split('-').map(Number); return `${ym}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0')}`; };
   const pct = (a, b) => (b > 0 ? Math.min(100, Math.round((a / b) * 100)) : 0);
 
   const MEMBERSHIP_START = '2026-11';
@@ -54,6 +58,7 @@
     if (from >= VERSION) return false;
     if (from < 2) migrateV2(s);
     if (from < 4) migrateV4(s);
+    if (from < 5) migrateV5(s);
     s.version = VERSION;
     return true;
   }
@@ -117,6 +122,11 @@
       desc: '개통 M+7개월차(2027.06 월말) MMS로 지급 예정이었지만, 2027.06.21 정상가 전환 전에 번호이동(2027.06.06 ~ 06.20)하므로 받지 못함.',
       uncertain: voucherGroup.uncertain, cash: false, excludable: true, excluded: true, excludedLabel: '포기 예정'
     });
+  }
+
+  function migrateV5(s) {
+    const line = s.lines.find((l) => l.id === 'line-2-shake');
+    if (line && !line.eventEnd) { line.eventEnd = '2027-06-20'; line.eventEndNote = '번호이동 마감 · 06.21 정상가 전환 전'; }
   }
 
   const isObjWithId = (x) => x && typeof x === 'object' && typeof x.id === 'string';
@@ -199,6 +209,28 @@
     return row ? { month: row.month, amount: row.total - row.got } : null;
   }
 
+  // 이벤트 기간: 개통일 ~ 이벤트 종료일 (종료일 미입력 시 마지막 리워드 달 말일)
+  function eventPeriod(line) {
+    const start = line.openDate || (line.openMonth ? `${line.openMonth}-01` : '');
+    let end = line.eventEnd || '', auto = false;
+    if (!end) {
+      const last = activeItems(line).reduce((m, it) => (it.month && it.month > m ? it.month : m), '');
+      if (last) { end = monthEnd(last); auto = true; }
+    }
+    if (!start || !end || end < start) return null;
+    const today = todayStr();
+    const total = dayNum(end) - dayNum(start) + 1;
+    const elapsed = Math.min(total, Math.max(0, dayNum(today) - dayNum(start) + 1));
+    const left = dayNum(end) - dayNum(today);
+    let status;
+    if (today < start) status = `시작까지 D-${dayNum(start) - dayNum(today)}`;
+    else if (left > 0) status = `종료까지 D-${left}`;
+    else if (left === 0) status = '오늘 종료 (D-Day)';
+    else status = '이벤트 종료';
+    return { start, end, auto, total, elapsed, left, status, ended: left < 0,
+      note: line.eventEnd ? (line.eventEndNote || '') : '마지막 리워드 달 말일 기준' };
+  }
+
   /* ---------- UI helpers ---------- */
   let toastTimer;
   function toast(msg) {
@@ -238,6 +270,7 @@
             </div>
             ${chevron}
           </div>
+          ${(() => { const ep = eventPeriod(l); return ep ? `<div class="period-mini ${ep.ended ? 'ended' : ''}">📅 <b>${dot(ep.start)} ~ ${dot(ep.end)}</b><span>${ep.status}</span></div>` : ''; })()}
           <div class="kv-row">
             <div class="kv"><span>받은 금액</span><b class="ok">${won(t.received)}</b></div>
             <div class="kv"><span>남은 금액</span><b>${won(t.remaining)}</b></div>
@@ -351,7 +384,22 @@
     const cautions = (line.cautions || []).filter(Boolean);
     const excludedNames = line.groups.filter((g) => g.excluded).map((g) => g.name).join(', ');
 
+    const ep = eventPeriod(line);
+    const periodHtml = ep ? `
+      <section class="card period ${ep.ended ? 'ended' : ''}">
+        <h2>📅 이벤트 기간</h2>
+        <div class="period-range">
+          <div><span>개통일</span><b>${dot(ep.start)}</b></div>
+          <i aria-hidden="true">→</i>
+          <div><span>이벤트 종료</span><b>${dot(ep.end)}</b></div>
+        </div>
+        <div class="period-status">${ep.status}<small>총 ${ep.total}일 · ${ep.elapsed}일째</small></div>
+        <div class="bar"><i style="width:${pct(ep.elapsed, ep.total)}%"></i></div>
+        ${ep.note ? `<div class="period-note">${esc(ep.note)}</div>` : ''}
+      </section>` : '';
+
     app.innerHTML = `
+      ${periodHtml}
       <section class="card">
         <h2>회선 정보</h2>
         <dl class="info-grid">
@@ -421,7 +469,7 @@
     if (id && !line) { location.hash = '#/'; return; }
     titleEl.textContent = line ? '회선 편집' : '회선 추가';
     backBtn.hidden = false;
-    const v = line || { number: '', carrier: '', openMonth: nowYM(), openDate: '', openNote: '', plan: '', fee: '', feeDiscount: '', memo: '', cautions: [], groups: [], items: [] };
+    const v = line || { number: '', carrier: '', openMonth: nowYM(), openDate: '', eventEnd: '', eventEndNote: '', openNote: '', plan: '', fee: '', feeDiscount: '', memo: '', cautions: [], groups: [], items: [] };
 
     const existing = (v.groups || []).map((g) => {
       const its = v.items.filter((i) => i.groupId === g.id);
@@ -441,6 +489,10 @@
           <div class="grid2">
             <label class="field"><span>개통월</span><input name="openMonth" type="month" value="${esc(v.openMonth)}"></label>
             <label class="field"><span>개통일 (선택, 개통월보다 우선)</span><input name="openDate" type="date" value="${esc(v.openDate)}"></label>
+          </div>
+          <div class="grid2">
+            <label class="field"><span>이벤트 종료일 (비우면 마지막 리워드 달 말일)</span><input name="eventEnd" type="date" value="${esc(v.eventEnd || '')}"></label>
+            <label class="field"><span>종료일 메모</span><input name="eventEndNote" placeholder="예: 번호이동 마감" value="${esc(v.eventEndNote || '')}"></label>
           </div>
           <label class="field"><span>개통 메모</span><input name="openNote" placeholder="예: 이벤트 가입" value="${esc(v.openNote)}"></label>
           <label class="field"><span>요금제</span><input name="plan" placeholder="예: LTE 10GB" value="${esc(v.plan)}"></label>
@@ -479,6 +531,8 @@
     line.carrier = String(fd.get('carrier') || '').trim();
     line.openDate = String(fd.get('openDate') || '');
     line.openMonth = line.openDate ? line.openDate.slice(0, 7) : String(fd.get('openMonth') || '');
+    line.eventEnd = String(fd.get('eventEnd') || '');
+    line.eventEndNote = String(fd.get('eventEndNote') || '').trim();
     line.openNote = String(fd.get('openNote') || '').trim();
     line.plan = String(fd.get('plan') || '').trim();
     line.fee = Number(fd.get('fee')) || 0;
