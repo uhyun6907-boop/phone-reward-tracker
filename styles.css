@@ -56,7 +56,7 @@ body {
   word-break: keep-all;
   overflow-wrap: anywhere;
 }
-button, input, select, textarea { font: inherit; color: inherit; }
+button, input, textarea { font: inherit; color: inherit; }
 
 /* ---------- Top bar ---------- */
 .topbar {
@@ -88,7 +88,6 @@ main {
   padding: 16px; margin-bottom: 14px;
 }
 .card h2 { font-size: 17px; margin: 0 0 10px; letter-spacing: -.3px; }
-.card h3 { font-size: 15px; margin: 0 0 6px; }
 .section-title { font-size: 14px; color: var(--sub); font-weight: 700; margin: 22px 4px 8px; }
 
 .hero {
@@ -186,8 +185,6 @@ main {
 .chip { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 99px;
   background: var(--bg); color: var(--sub); border: 1px solid var(--line); }
 .chip.ok { background: var(--ok-soft); color: var(--ok); border-color: transparent; }
-.chip.cash { background: #fff6dc; color: #9a6b00; border-color: transparent; }
-@media (prefers-color-scheme: dark) { .chip.cash { background: #3a3012; color: #f2c24e; } }
 .status { font-size: 11px; font-weight: 800; padding: 2px 7px; border-radius: 6px; }
 .status.done { background: var(--ok-soft); color: var(--ok); }
 .status.part { background: var(--primary-soft); color: var(--primary); }
@@ -210,9 +207,8 @@ details.group.excluded > summary .gtitle b { text-decoration: line-through; colo
 .gbody { padding: 0 16px 12px; }
 .howto { font-size: 13px; color: var(--sub); background: var(--bg); padding: 10px 12px; border-radius: 12px; margin-bottom: 8px; }
 .tag { display: inline-block; font-size: 11px; font-weight: 800; padding: 1px 6px; border-radius: 6px; vertical-align: 2px; margin-left: 4px; }
-.tag.unsure { background: var(--warn-soft); color: var(--warn); }
+.tag.unsure, .tag.forfeit { background: var(--warn-soft); color: var(--warn); }
 .tag.cash { background: #fff6dc; color: #9a6b00; }
-.tag.forfeit { background: var(--warn-soft); color: var(--warn); }
 
 .item { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); }
 .item:first-of-type { border-top: 0; }
@@ -254,7 +250,7 @@ details.group.excluded > summary .gtitle b { text-decoration: line-through; colo
 /* ---------- Form ---------- */
 .field { display: block; margin-bottom: 12px; }
 .field > span { display: block; font-size: 13px; font-weight: 700; color: var(--sub); margin-bottom: 4px; }
-.field input, .field select, .field textarea {
+.field input, .field textarea {
   width: 100%; min-height: 48px; padding: 10px 12px; border-radius: 12px; border: 1.5px solid var(--line);
   background: var(--card); font-size: 16px; outline: none; -webkit-appearance: none; appearance: none;
 }
