@@ -151,6 +151,7 @@
 
   const groupOf = (line, item) => line.groups.find((g) => g.id === item.groupId) || {};
   const activeItems = (line) => line.items.filter((it) => !groupOf(line, it).excluded);
+  const isDue = (line, it, cur) => Boolean(it.month) && it.month <= cur && (!it.received || (groupOf(line, it).cash && !it.cashed));
 
   function totals(line) {
     let confirmed = 0, max = 0, received = 0, cashed = 0, cashTotal = 0, all = 0;
@@ -228,6 +229,8 @@
     const cards = state.lines.map((l, idx) => {
       const t = totals(l);
       const nx = nextDeposit(l);
+      const cur = nowYM();
+      const dueCount = activeItems(l).filter((it) => isDue(l, it, cur)).length;
       return `
         <a class="card line-card" href="#/line/${encodeURIComponent(l.id)}">
           <div class="top">
@@ -246,6 +249,7 @@
           </div>
           ${t.planCost > 0 ? `<div class="profit-line">총 요금 <b>${won(t.planCost)}</b> · 순수익 <b class="${t.net < 0 ? 'neg' : 'ok'}">${man(t.net)}</b></div>` : ''}
           <div class="bar"><i style="width:${pct(t.received, t.max)}%"></i></div>
+          ${dueCount ? `<div class="next due-count">지금 체크할 항목 <b>${dueCount}개</b></div>` : ''}
           ${nx ? `<div class="next">다음 입금: <b>${ymLabel(nx.month)} · ${won(nx.amount)}</b></div>` : (t.max > 0 ? '<div class="next">🎉 모든 리워드를 받았어요</div>' : '')}
         </a>`;
     }).join('');
@@ -275,6 +279,16 @@
   // 화면 상태 (메모리)
   const openGroups = new Set();
   let showAllSchedule = false;
+  const keptDue = new Set();
+
+  const itemRow = (g, it) => `
+        <div class="item ${it.received ? 'got' : ''}">
+          <div class="iname"><b>${esc(it.name)}</b><span>${ymLabel(it.month)}${it.when ? ' · ' + esc(it.when) : ''} · ${won(it.amount)}</span></div>
+          <div class="checks">
+            <label class="chk"><input type="checkbox" data-act="recv" data-item="${esc(it.id)}" ${it.received ? 'checked' : ''} ${g.excluded ? 'disabled' : ''}><em>받음</em></label>
+            ${g.cash ? `<label class="chk cash"><input type="checkbox" data-act="cash" data-item="${esc(it.id)}" ${it.cashed ? 'checked' : ''} ${g.excluded ? 'disabled' : ''}><em>현금전환</em></label>` : ''}
+          </div>
+        </div>`;
 
   function viewDetail(id) {
     const line = findLine(id);
@@ -316,14 +330,7 @@
       const gGot = its.filter((i) => i.received).reduce((s, i) => s + i.amount, 0);
       const key = line.id + ':' + g.id;
       const isOpen = openGroups.has(key) || (!openGroups.has('init:' + key) && its.length <= 6);
-      const itemsHtml = its.map((it) => `
-        <div class="item ${it.received ? 'got' : ''}">
-          <div class="iname"><b>${esc(it.name)}</b><span>${ymLabel(it.month)}${it.when ? ' · ' + esc(it.when) : ''} · ${won(it.amount)}</span></div>
-          <div class="checks">
-            <label class="chk"><input type="checkbox" data-act="recv" data-item="${esc(it.id)}" ${it.received ? 'checked' : ''} ${g.excluded ? 'disabled' : ''}><em>받음</em></label>
-            ${g.cash ? `<label class="chk cash"><input type="checkbox" data-act="cash" data-item="${esc(it.id)}" ${it.cashed ? 'checked' : ''} ${g.excluded ? 'disabled' : ''}><em>현금전환</em></label>` : ''}
-          </div>
-        </div>`).join('');
+      const itemsHtml = its.map((it) => itemRow(g, it)).join('');
       const firstMonth = its.reduce((m, i) => (i.month && (!m || i.month < m) ? i.month : m), '');
       const excludeTitle = g.excludedLabel ? `${esc(g.excludedLabel)} → ${esc(g.name)} 제외`
         : `${firstMonth ? `${ymKo(firstMonth)} 첫 입금이 없으면 → ` : ''}${esc(g.name)} 전체 제외`;
@@ -348,10 +355,19 @@
         </details>`;
     }).join('');
 
+    const due = activeItems(line).filter((it) => keptDue.has(it.id) || isDue(line, it, cur));
+    due.forEach((it) => keptDue.add(it.id));
+    const dueHtml = due.length ? `
+      <section class="card due">
+        <h2>지금 체크할 항목</h2>
+        ${due.map((it) => itemRow(groupOf(line, it), it)).join('')}
+      </section>` : '';
+
     const cautions = (line.cautions || []).filter(Boolean);
     const excludedNames = line.groups.filter((g) => g.excluded).map((g) => g.name).join(', ');
 
     app.innerHTML = `
+      ${dueHtml}
       <section class="card">
         <h2>회선 정보</h2>
         <dl class="info-grid">
@@ -556,7 +572,7 @@
   function render() {
     const h = location.hash || '#/';
     const { name, id } = route();
-    if (h !== lastRoute) { showAllSchedule = false; }
+    if (h !== lastRoute) { showAllSchedule = false; keptDue.clear(); }
     if (name === 'line' && id) viewDetail(id);
     else if (name === 'new') viewForm(null);
     else if (name === 'edit' && id) viewForm(id);
