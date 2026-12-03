@@ -205,8 +205,8 @@
 
   function nextDeposit(line) {
     const cur = nowYM();
-    const row = schedule(line).find((r) => r.got < r.total && r.month >= cur) ||
-                schedule(line).find((r) => r.got < r.total);
+    const rows = schedule(line);
+    const row = rows.find((r) => r.got < r.total && r.month >= cur) || rows.find((r) => r.got < r.total);
     return row ? { month: row.month, amount: row.total - row.got } : null;
   }
 
@@ -249,8 +249,10 @@
   function viewHome() {
     titleEl.textContent = '휴대폰 리워드 트래커';
     backBtn.hidden = true;
+    const cur = nowYM();
+    const lineTotals = state.lines.map(totals);
     let sumRecv = 0, sumMax = 0, sumConf = 0, sumCost = 0;
-    state.lines.forEach((l) => { const t = totals(l); sumRecv += t.received; sumMax += t.max; sumConf += t.confirmed; sumCost += t.planCost; });
+    lineTotals.forEach((t) => { sumRecv += t.received; sumMax += t.max; sumConf += t.confirmed; sumCost += t.planCost; });
 
     const hint = (!isStandalone() && !localStorage.getItem(HINT_KEY)) ? `
       <div class="hint">
@@ -259,9 +261,8 @@
       </div>` : '';
 
     const cards = state.lines.map((l, idx) => {
-      const t = totals(l);
+      const t = lineTotals[idx];
       const nx = nextDeposit(l);
-      const cur = nowYM();
       const dueCount = activeItems(l).filter((it) => isDue(l, it, cur)).length;
       return `
         <a class="card line-card" href="#/line/${encodeURIComponent(l.id)}">
@@ -536,17 +537,47 @@
       </form>`;
   }
 
+  function readDrafts(form, fallbackMonth) {
+    const drafts = [];
+    for (const d of form.querySelectorAll('.reward-draft')) {
+      const name = d.querySelector('[name="r-name"]').value.trim();
+      const amount = Number(d.querySelector('[name="r-amount"]').value) || 0;
+      const month = d.querySelector('[name="r-month"]').value || fallbackMonth;
+      const repeatInput = d.querySelector('[name="r-repeat"]');
+      const repeat = repeatInput.value.trim() === '' ? 1 : Number(repeatInput.value);
+      const desc = d.querySelector('[name="r-desc"]').value.trim();
+      const cash = d.querySelector('[name="r-cash"]').checked;
+      const uncertain = d.querySelector('[name="r-unsure"]').checked;
+      if (!name && !amount) continue;
+      if (!name || !amount) {
+        toast('리워드 이름과 금액을 입력하세요');
+        d.querySelector(name ? '[name="r-amount"]' : '[name="r-name"]').focus();
+        return null;
+      }
+      if (!Number.isInteger(repeat) || repeat < 1 || repeat > MAX_REPEAT) {
+        toast(`반복 개월 수는 1~${MAX_REPEAT} 사이 정수로 입력하세요`); repeatInput.focus(); return null;
+      }
+      drafts.push({ name, amount, month, repeat, desc, cash, uncertain });
+    }
+    return drafts;
+  }
+
   function submitForm(form, id) {
     const fd = new FormData(form);
     const number = String(fd.get('number') || '').trim();
     if (!number) { toast('번호를 입력하세요'); form.number.focus(); return; }
 
+    const openDate = String(fd.get('openDate') || '');
+    const openMonth = openDate ? openDate.slice(0, 7) : String(fd.get('openMonth') || '');
+    const drafts = readDrafts(form, openMonth || nowYM());
+    if (!drafts) return;
+
     const existing = id ? findLine(id) : null;
     const line = existing ? existing : { id: uid(), groups: [], items: [] };
     line.number = number;
     line.carrier = String(fd.get('carrier') || '').trim();
-    line.openDate = String(fd.get('openDate') || '');
-    line.openMonth = line.openDate ? line.openDate.slice(0, 7) : String(fd.get('openMonth') || '');
+    line.openDate = openDate;
+    line.openMonth = openMonth;
     line.eventEnd = String(fd.get('eventEnd') || '');
     line.eventEndNote = String(fd.get('eventEndNote') || '').trim();
     line.openNote = String(fd.get('openNote') || '').trim();
@@ -562,20 +593,7 @@
       line.items = line.items.filter((i) => !removed.includes(i.groupId));
     }
 
-    for (const d of form.querySelectorAll('.reward-draft')) {
-      const name = d.querySelector('[name="r-name"]').value.trim();
-      const amount = Number(d.querySelector('[name="r-amount"]').value) || 0;
-      const month = d.querySelector('[name="r-month"]').value || line.openMonth || nowYM();
-      const repeatInput = d.querySelector('[name="r-repeat"]');
-      const repeat = repeatInput.value.trim() === '' ? 1 : Number(repeatInput.value);
-      const desc = d.querySelector('[name="r-desc"]').value.trim();
-      const cash = d.querySelector('[name="r-cash"]').checked;
-      const uncertain = d.querySelector('[name="r-unsure"]').checked;
-      if (!name && !amount) continue;
-      if (!name || !amount) { toast('리워드 이름과 금액을 입력하세요'); return; }
-      if (!Number.isInteger(repeat) || repeat < 1 || repeat > MAX_REPEAT) {
-        toast(`반복 개월 수는 1~${MAX_REPEAT} 사이 정수로 입력하세요`); repeatInput.focus(); return;
-      }
+    for (const { name, amount, month, repeat, desc, cash, uncertain } of drafts) {
       const gid = 'g-' + uid();
       line.groups.push({
         id: gid, name, desc, cash, uncertain, excludable: uncertain, excluded: false,
@@ -598,7 +616,7 @@
     const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = `phone-reward-tracker-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `phone-reward-tracker-${todayStr()}.json`;
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
@@ -618,20 +636,28 @@
   }
 
   function route() {
-    const [name = '', id] = (location.hash || '').replace(/^#\/?/, '').split('/').map(decodeURIComponent);
-    return { name, id: id || null };
+    const [name = '', id] = (location.hash || '').replace(/^#\/?/, '').split('/');
+    try { return { name, id: id ? decodeURIComponent(id) : null }; } catch { return { name: '', id: null }; }
   }
 
   let lastRoute = '';
+  let lastView = '';
+  let homeScrollY = 0;
+  let renderedDay = '';
   function render() {
     const h = location.hash || '#/';
     const { name, id } = route();
-    if (h !== lastRoute) { showAllSchedule = false; keptDue.clear(); }
-    if (name === 'line' && id) viewDetail(id);
-    else if (name === 'new') viewForm(null);
-    else if (name === 'edit' && id) viewForm(id);
-    else viewHome();
-    if (h !== lastRoute) window.scrollTo(0, 0);
+    const routeChanged = h !== lastRoute;
+    if (routeChanged) {
+      if (lastView === 'home') homeScrollY = window.scrollY;
+      showAllSchedule = false; keptDue.clear();
+    }
+    renderedDay = todayStr();
+    if (name === 'line' && id) { lastView = 'detail'; viewDetail(id); }
+    else if (name === 'new') { lastView = 'form'; viewForm(null); }
+    else if (name === 'edit' && id) { lastView = 'form'; viewForm(id); }
+    else { lastView = 'home'; viewHome(); }
+    if (routeChanged) window.scrollTo(0, lastView === 'home' ? homeScrollY : 0);
     lastRoute = h;
   }
 
@@ -712,6 +738,9 @@
     render();
   });
   window.addEventListener('hashchange', render);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && lastView !== 'form' && renderedDay !== todayStr()) render();
+  });
   render();
 
   /* ---------- service worker (상대 경로) ---------- */
